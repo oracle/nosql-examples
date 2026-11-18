@@ -335,7 +335,7 @@ class OracleNoSqlDbStore(BaseStore):
                 if self._debug:
                     print(f"S   ...Searching items with namespace prefix '{op.namespace_prefix}'...")
                 if op.query is not None:
-                    raise ValueError("Semanic search is not supported in OracleNoSqlDbStore.")
+                    raise NotImplementedError("Semanic search is not supported in OracleNoSqlDbStore.")
                 matches = [
                     SearchItem(namespace=item.namespace, key=item.key, value=item.value,
                                created_at=item.created_at, updated_at=item.updated_at)

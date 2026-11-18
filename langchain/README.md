@@ -90,6 +90,8 @@ For a full example see [checkpointerExample.py](checkpointerExample.py).
 
 ### Store
 
+The ```OracleNoSqlDbStore``` implements the LangChain BaseStore interface by saving the data into an Oracle NoSQL DB store. It does not implement the optional semantic search.
+
 The ```OracleNoSqlDbStore``` constructor has these parameters:
   - db_handle - the handle for the NoSQL Database as a [NoSQLHandle](https://nosql-python-sdk.readthedocs.io/en/stable/api/borneo.NoSQLHandleConfig.html#borneo.NoSQLHandle)
   - table_name - The table name to use as a store. 
