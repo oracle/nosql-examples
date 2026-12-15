@@ -11,7 +11,6 @@ from typing import Any
 
 from borneo import (
     DeleteRequest,
-    GetRequest,
     PreparedStatement,
     PutRequest,
     QueryRequest,
@@ -198,7 +197,7 @@ class OracleNoSqlDbStore(BaseStore):
     @staticmethod
     def _item_from_row(row: dict) -> Item:
         value = row["val_"]
-        value["value"].id = row["id"]
+        #value["value"].id = row["id"]
         return Item(
             namespace=tuple(row["ns"]),
             key=row["key"],
@@ -208,21 +207,6 @@ class OracleNoSqlDbStore(BaseStore):
         )
 
     def _get_item(self, namespace: tuple[str, ...], key: str) -> tuple[str , Item] | tuple[None, None]:
-        # request = (GetRequest().set_table_name(self._table_name)
-        #            .set_key({"key": self._item_key(namespace, key)}))
-        # row = self._handle.get(request).get_value()
-        # exec a query to get the item by namespace and key
-
-        # stmt = f"DECLARE $ns ARRAY<STRING>; \
-        #          DECLARE $k STRING; \
-        #          SELECT * FROM {self._table_name} $t WHERE $t.ns = $ns AND $t.key = $k"
-        # request = PrepareRequest().set_statement(stmt)
-        # preparedResult = self._handle.prepare(request)
-        # prepared = preparedResult.get_prepared_statement()
-        # request.set_variable("$ns", list(namespace))
-        # request.set_variable("$k", key)
-
-
         stmt = f"SELECT * FROM {self._table_name} $t"
         bindings = {}
         predicates = []
