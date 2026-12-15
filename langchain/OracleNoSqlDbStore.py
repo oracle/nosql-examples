@@ -304,7 +304,6 @@ class OracleNoSqlDbStore(BaseStore):
         finally:
             request.close()
 
-
     @staticmethod
     def _matches_namespace(namespace: tuple[str, ...], conditions) -> bool:
         for condition in conditions or ():
