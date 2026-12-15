@@ -291,7 +291,6 @@ class OracleNoSqlDbCheckpointer(BaseCheckpointSaver):
             result = self._handle.table_request(
                 TableRequest()
                 .set_statement(ddl)
-                .set_table_limits(self._writes_table_limits)
             )
             result.wait_for_completion(self._handle, 40000, 3000)
             if self._debug:

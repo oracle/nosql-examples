@@ -93,7 +93,8 @@ def delete_my_memory(
 def main() -> None:
 
     # Setup Store with Oracle NoSQL Database
-    store = OracleNoSqlDbStore.create_from_db_connection_string(ORACLE_NOSQL_DB_CONNECTION_STRING, debug=True, drop_table=False)
+    store = OracleNoSqlDbStore.create_from_db_connection_string(
+        ORACLE_NOSQL_DB_CONNECTION_STRING, debug=True, drop_table=False)
 
     for namespace in store.list_namespaces():
         print(f"Existing namespace: {namespace}")

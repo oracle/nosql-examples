@@ -6,12 +6,13 @@ import asyncio
 from collections.abc import Iterable
 from datetime import datetime, timezone
 import re
-import json
+import uuid
 from typing import Any
 
 from borneo import (
     DeleteRequest,
     GetRequest,
+    PreparedStatement,
     PutRequest,
     QueryRequest,
     NoSQLHandleConfig,
@@ -40,6 +41,8 @@ from OracleNoSqlDbConnectionString import OracleNoSqlDbConnectionString
 
 class OracleNoSqlDbStore(BaseStore):
     """LangGraph store backed by an Oracle NoSQL Database table."""
+    _pq1: PreparedStatement | None = None  # Prepared statement for _items
+    _pq2: PreparedStatement | None = None  # Prepared statement for _get
 
     @staticmethod
     def create_from_db_connection_string(
@@ -110,7 +113,7 @@ class OracleNoSqlDbStore(BaseStore):
 
         if dropTables:
             if self._debug:
-                print(f"   ...Dropping table '{table_name}' if it exists...")
+                print(f"  S: Dropping table '{table_name}' if it exists...")
             ddl = f"""DROP TABLE IF EXISTS {table_name}"""
             result = self._handle.table_request(
                 TableRequest()
@@ -118,22 +121,24 @@ class OracleNoSqlDbStore(BaseStore):
             )
             result.wait_for_completion(self._handle, 40000, 3000)
             if self._debug:
-                print(f"Table '{table_name}' dropped.")
+                print(f"  S:   Table '{table_name}' dropped.")
             self._table_exists = False
 
         try:
             request = GetTableRequest().set_table_name(table_name)
             self._handle.get_table(request)
             if self._debug:
-                print(f"   ...Table '{table_name}' already exists.")
+                print(f"  S: Table '{table_name}' already exists.")
             self._table_exists = True
         except TableNotFoundException:
             if self._debug:
-                print(f"   ...Creating table '{table_name}'...")
+                print(f"  S: Creating table '{table_name}'...")
             ddl = f"""CREATE TABLE IF NOT EXISTS {table_name} (
-                        key    string,
+                        id    string,
+                        ns array(string),
+                        key   string,
                         val_   JSON,
-                        PRIMARY KEY(key)
+                        PRIMARY KEY(id)
                 )"""
             result = self._handle.table_request(
                 TableRequest()
@@ -142,8 +147,29 @@ class OracleNoSqlDbStore(BaseStore):
             )
             result.wait_for_completion(self._handle, 40000, 3000)
             if self._debug:
-                print(f"Table '{table_name}' created.")
+                print(f"  S:   Table '{table_name}' created.")
             self._table_exists = True
+
+            if self._debug:
+                print(f"  S:   Creating indexes on '{table_name}' ...")
+
+            ddl = f"""CREATE INDEX IF NOT EXISTS indx_{table_name}_ns ON {table_name} (ns[])"""
+            result = self._handle.table_request(
+                TableRequest()
+                .set_statement(ddl)
+                .set_table_limits(self._store_table_limits)
+            )
+            result.wait_for_completion(self._handle, 40000, 3000)
+
+            ddl = f"""CREATE INDEX IF NOT EXISTS indx_{table_name}_ns_key ON {table_name} (ns[], key)"""
+            result = self._handle.table_request(
+                TableRequest()
+                .set_statement(ddl)
+                .set_table_limits(self._store_table_limits)
+            )
+            result.wait_for_completion(self._handle, 40000, 3000)
+            if self._debug:
+                print(f"  S:     Indexes on '{table_name}' created.")
 
         if not self._table_exists:
             raise RuntimeError(
@@ -165,26 +191,69 @@ class OracleNoSqlDbStore(BaseStore):
 
 
     @staticmethod
-    def _item_key(namespace: tuple[str, ...], key: str) -> str:
-        # JSON encoding avoids collisions between namespace components and keys.
-        return json.dumps([namespace, key], ensure_ascii=True, separators=(",", ":"))
+    def _get_new_id() -> str:
+        # generate an uuid for the item key to ensure uniqueness and avoid collisions
+        return str(uuid.uuid4())
 
     @staticmethod
     def _item_from_row(row: dict) -> Item:
         value = row["val_"]
+        value["value"].id = row["id"]
         return Item(
-            namespace=tuple(value["namespace"]),
-            key=value["key"],
+            namespace=tuple(row["ns"]),
+            key=row["key"],
             value=value["value"],
             created_at=datetime.fromisoformat(value["created_at"]),
             updated_at=datetime.fromisoformat(value["updated_at"]),
         )
 
-    def _get_item(self, namespace: tuple[str, ...], key: str) -> Item | None:
-        request = (GetRequest().set_table_name(self._table_name)
-                   .set_key({"key": self._item_key(namespace, key)}))
-        row = self._handle.get(request).get_value()
-        return self._item_from_row(row) if row is not None else None
+    def _get_item(self, namespace: tuple[str, ...], key: str) -> tuple[str , Item] | tuple[None, None]:
+        # request = (GetRequest().set_table_name(self._table_name)
+        #            .set_key({"key": self._item_key(namespace, key)}))
+        # row = self._handle.get(request).get_value()
+        # exec a query to get the item by namespace and key
+
+        # stmt = f"DECLARE $ns ARRAY<STRING>; \
+        #          DECLARE $k STRING; \
+        #          SELECT * FROM {self._table_name} $t WHERE $t.ns = $ns AND $t.key = $k"
+        # request = PrepareRequest().set_statement(stmt)
+        # preparedResult = self._handle.prepare(request)
+        # prepared = preparedResult.get_prepared_statement()
+        # request.set_variable("$ns", list(namespace))
+        # request.set_variable("$k", key)
+
+
+        stmt = f"SELECT * FROM {self._table_name} $t"
+        bindings = {}
+        predicates = []
+        for part_no, part in enumerate(namespace or ()):
+            if not isinstance(part, str):
+                raise ValueError("namespace prefix must contain only strings.")
+            variable = f"$ns{part_no}"
+            bindings[variable] = part
+            predicates.append(f"$t.ns[{part_no}] = {variable}")
+        bindings["$k"] = key
+        predicates.append(f"$t.key = $k")
+        if predicates:
+            declarations = " ".join(f"{variable} STRING;" for variable in bindings)
+            stmt = "DECLARE " + declarations + " " + stmt + " WHERE " + " AND ".join(predicates)
+
+        if self._pq2 is None:
+            request = PrepareRequest().set_statement(stmt)
+            preparedResult = self._handle.prepare(request)
+            self._pq2 = preparedResult.get_prepared_statement()
+
+        prepared = self._pq2.copy_statement()
+        for variable, value in bindings.items():
+            prepared.set_variable(variable, value)
+
+        request = QueryRequest().set_prepared_statement(prepared)
+
+        row = None
+        for r in self._handle.query(request).get_results():
+            row = r
+            break  # only expect one result
+        return [row["id"],  self._item_from_row(row)] if row is not None else [None, None]
 
     def _items(self, namespace_prefix: tuple[str, ...] | None, offset: int | None, limit: int | None) -> Iterable[Item]:
         stmt = f"SELECT * FROM {self._table_name} $t"
@@ -195,7 +264,7 @@ class OracleNoSqlDbStore(BaseStore):
                 raise ValueError("namespace prefix must contain only strings.")
             variable = f"$ns{part_no}"
             bindings[variable] = part
-            predicates.append(f"$t.val_.'namespace'[{part_no}] = {variable}")
+            predicates.append(f"$t.ns[{part_no}] = {variable}")
         if predicates:
             declarations = " ".join(f"{variable} STRING;" for variable in bindings)
             stmt = "DECLARE " + declarations + " " + stmt + " WHERE " + " AND ".join(predicates)
@@ -203,10 +272,16 @@ class OracleNoSqlDbStore(BaseStore):
             stmt += f" LIMIT {limit}"
         if offset is not None:
             stmt += f" OFFSET {offset}"
+
+        # if self._debug:
+        #     print(f"S: Executing query: {stmt} with bindings: {bindings}")
+
         if bindings:
-            prepared = self._handle.prepare(
-                PrepareRequest().set_statement(stmt)
-            ).get_prepared_statement()
+            if self._pq1 is None:
+                self._pq1 = self._handle.prepare(
+                    PrepareRequest().set_statement(stmt)
+                ).get_prepared_statement()
+            prepared = self._pq1.copy_statement()
             for variable, value in bindings.items():
                 prepared.set_variable(variable, value)
             request = QueryRequest().set_prepared_statement(prepared)
@@ -224,7 +299,13 @@ class OracleNoSqlDbStore(BaseStore):
 
 
     def _list_namespaces(self, limit: int | None, offset: int | None) -> Iterable[tuple[str, ...]]:
-        stmt = f"SELECT $t.val_.'namespace' as ns FROM {self._table_name} $t GROUP BY $t.val_.'namespace'"
+        stmt = f"SELECT DISTINCT [t.ns[0 : $i]] AS ns \
+                 FROM {self._table_name} t, \
+                      [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] AS $digits, \
+                      [seq_transform($digits[], \
+                          seq_transform($digits[], 10 * $sq1 + $sq2)) \
+                      ][0 : size(t.ns) - 1] AS $i \
+                 ORDER BY concat(t.ns[0 : $i])"
         if limit is not None:
             stmt += f" LIMIT {limit}"
         if offset is not None:
@@ -304,36 +385,38 @@ class OracleNoSqlDbStore(BaseStore):
         results: list[Result] = []
         for op in ops:
             if isinstance(op, PutOp):
-                key = self._item_key(op.namespace, op.key)
-                if op.value is None:
+                id, item = self._get_item(op.namespace, op.key)
+                if id and op.value is None:
                     if self._debug:
-                        print(f"S   ...Deleting item with key '{key}'...")
+                        print(f"S: Deleting memory id: '{id}'...")
                     self._handle.delete(DeleteRequest().set_table_name(self._table_name)
-                                        .set_key({"key": key}))
+                                        .set_key({"id": id}))
                 else:
-                    previous = self._get_item(op.namespace, op.key)
+                    id = id if id else self._get_new_id()
                     now = datetime.now(timezone.utc)
-                    row = {"key": key, "val_": {
-                        "namespace": list(op.namespace), "key": op.key,
-                        "value": dict(op.value),
-                        "created_at": (previous.created_at if previous else now).isoformat(),
-                        "updated_at": now.isoformat(),
-                    }}
+                    row = {"id": id,
+                           "key": op.key,
+                           "ns": list(op.namespace),
+                           "val_": {
+                                "value": dict(op.value),
+                                "created_at": item.created_at if item else now.isoformat(),
+                                "updated_at": now.isoformat(),
+                          }}
                     if self._debug:
-                        print(f"S   ...Updating item with key '{key}'...")
+                        print(f"S: Inserting/Updating memory with id:{id} ...")
                     self._handle.put(PutRequest().set_table_name(self._table_name)
                                      .set_value(row))
                 results.append(None)
 
             elif isinstance(op, GetOp):
-                key = self._item_key(op.namespace, op.key)
+                id, item = self._get_item(op.namespace, op.key)
                 if self._debug:
-                    print(f"S   ...Getting item with key '{key}'...")
-                results.append(self._get_item(op.namespace, op.key))
+                    print(f"S: Getting item with ns:{op.namespace} key:'{op.key}'...")
+                results.append(item)
 
             elif isinstance(op, SearchOp):
                 if self._debug:
-                    print(f"S   ...Searching items with namespace prefix '{op.namespace_prefix}'...")
+                    print(f"S: Searching items with namespace prefix '{op.namespace_prefix}'...")
                 if op.query is not None:
                     raise NotImplementedError("Semanic search is not supported in OracleNoSqlDbStore.")
                 matches = [
@@ -348,7 +431,7 @@ class OracleNoSqlDbStore(BaseStore):
                 results.append(matches[op.offset:op.offset + op.limit])
             elif isinstance(op, ListNamespacesOp):
                 if self._debug:
-                    print(f"S   ...Listing namespaces with match conditions '{op.match_conditions}'...")    
+                    print(f"S: Listing namespaces with match conditions '{op.match_conditions}'...")    
                 namespaces = {namespace for namespace in self._list_namespaces(None, None)
                               if self._matches_namespace(namespace, op.match_conditions)}
                 if op.max_depth is not None:
