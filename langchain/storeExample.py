@@ -4,7 +4,6 @@
 
 import os
 from dataclasses import dataclass
-from httpx2 import query
 from langchain_openai import ChatOpenAI
 from langchain.agents import create_agent
 from langchain.tools import tool, ToolRuntime
@@ -39,7 +38,9 @@ def save_my_memory(
 ) -> None:
     """Save information to the current user's long term memory. Example usage: save_my_memory("favorite_food", "pizza")"""
 
-    user_id = runtime.context.user_id if runtime and runtime.context else "Unknown"
+    user_id = runtime.context.user_id if runtime and runtime.context else None
+    if not user_id:
+        raise ValueError("UserContext.user_id is required")
 
     print(f"TOOL: Saving memory for user_id: '{user_id}' with memory: {memory_key} -> {memory_value}")
     runtime.store.put(
@@ -55,7 +56,9 @@ def list_my_memories(
 ) -> str:
     """List the current user's saved memories."""
 
-    user_id = runtime.context.user_id if runtime and runtime.context else "Unknown"
+    user_id = runtime.context.user_id if runtime and runtime.context else None
+    if not user_id:
+        raise ValueError("UserContext.user_id is required")
 
     print(f"TOOL: Listing memories for user_id: '{user_id}'")
     matches = runtime.store.search(
@@ -74,7 +77,9 @@ def delete_my_memory(
 ) -> None:
     """Delete information from the current user's long term memory. Example usage: delete_my_memory("favorite_food")"""
 
-    user_id = runtime.context.user_id if runtime and runtime.context else "Unknown"
+    user_id = runtime.context.user_id if runtime and runtime.context else None
+    if not user_id:
+        raise ValueError("UserContext.user_id is required")
 
     print(f"TOOL: Deleting memory for user_id: '{user_id}' with memory: {memory_key}")
     runtime.store.delete(
@@ -88,7 +93,8 @@ def delete_my_memory(
 def main() -> None:
 
     # Setup Store with Oracle NoSQL Database
-    store = OracleNoSqlDbStore.create_from_db_connection_string(ORACLE_NOSQL_DB_CONNECTION_STRING, debug=True, drop_table=False)
+    store = OracleNoSqlDbStore.create_from_db_connection_string(
+        ORACLE_NOSQL_DB_CONNECTION_STRING, debug=True, drop_table=False)
 
     for namespace in store.list_namespaces():
         print(f"Existing namespace: {namespace}")

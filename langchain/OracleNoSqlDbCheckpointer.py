@@ -68,8 +68,7 @@ class OracleNoSqlDbCheckpointer(BaseCheckpointSaver):
                  drop_tables: bool = False,
                  debug: bool = False,
                  serde: Any = None,
-                 checkpointsTableLimits: TableLimits = TableLimits(5, 5, 5),
-                 writesTableLimits: TableLimits = TableLimits(10, 10, 5)):
+                 checkpointsTableLimits: TableLimits = TableLimits(5, 5, 5)):
         """Initialize the OracleNoSqlDbCheckpointer with a NoSQL handle."""
         super().__init__(serde = serde)  # Use default serde
         table_name = self._validate_table_name(table_name)
@@ -77,7 +76,6 @@ class OracleNoSqlDbCheckpointer(BaseCheckpointSaver):
         self._tables_exist = False
         self._debug = debug
         self._checkpoints_table_limits = checkpointsTableLimits
-        self._writes_table_limits = writesTableLimits
         self._handle = db_handle
         if not self.create_tables(table_name, drop_tables=drop_tables):
             raise RuntimeError(
@@ -291,7 +289,6 @@ class OracleNoSqlDbCheckpointer(BaseCheckpointSaver):
             result = self._handle.table_request(
                 TableRequest()
                 .set_statement(ddl)
-                .set_table_limits(self._writes_table_limits)
             )
             result.wait_for_completion(self._handle, 40000, 3000)
             if self._debug:

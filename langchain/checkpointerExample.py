@@ -62,46 +62,49 @@ def main() -> None:
         checkpointer = checkpointer,
     )
 
-    print("\n=== LLM Invocation 1 ===")
-    response = agent.invoke(
-        {
-            "messages": [
-                {
-                    "role": "user",
-                    "content": f"What is the answer to the ultimate question?",
+    try:
+        print("\n=== LLM Invocation 1 ===")
+        response = agent.invoke(
+            {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": f"What is the answer to the ultimate question?",
+                    }
+                ]
+            },
+            config={
+                "configurable": {
+                    "thread_id": "thread_1",
                 }
-            ]
-        },
-        config={
-            "configurable": {
-                "thread_id": "thread_1",
             }
-        }
-    )
+        )
 
-    print("\n  - Response from LLM:")
-    print(response["messages"][-1].content)
+        print("\n  - Response from LLM:")
+        print(response["messages"][-1].content)
 
-    # Second invocation to demonstrate retrieval from the database in a different context
-    print("\n=== LLM Invocation 2 ===")
-    response = agent.invoke(
-        {
-            "messages": [
-                {
-                    "role": "user",
-                    "content": f"What is the ultimate question?",
+        # Second invocation to demonstrate retrieval from the database in a different context
+        print("\n=== LLM Invocation 2 ===")
+        response = agent.invoke(
+            {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": f"What is the ultimate question?",
+                    }
+                ]
+            },
+            config={
+                "configurable": {
+                    "thread_id": "thread_1",
                 }
-            ]
-        },
-        config={
-            "configurable": {
-                "thread_id": "thread_1",
             }
-        }
-    )
+        )
 
-    print("\n  - LLM 2nd Response:")
-    print(response["messages"][-1].content)
+        print("\n  - LLM 2nd Response:")
+        print(response["messages"][-1].content)
+    finally:
+        checkpointer.get_db_handle().close()  # Ensure the database connection is closed
 
 
 if __name__ == "__main__":
